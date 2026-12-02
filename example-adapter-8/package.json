@@ -1,5 +1,5 @@
 {
-	"name": "example-v3",
+	"name": "example-adapter-8",
 	"private": true,
 	"type": "module",
 	"imports": {
@@ -17,7 +17,7 @@
 	},
 	"devDependencies": {
 		"@cloudflare/voice": "^0.5.0",
-		"@cloudflare/workers-types": "^5.20261109.1",
+		"@cloudflare/workers-types": "^5.20261129.1",
 		"@oselvar/sveltekit-add-worker-exports": "workspace:*",
 		"@sveltejs/adapter-cloudflare": "^8.0.2",
 		"@sveltejs/kit": "^3.1.1",
@@ -30,6 +30,6 @@
 		"svelte-check": "^4.7.8",
 		"typescript": "^6.0.3",
 		"vite": "^8.3.7",
-		"wrangler": "^4.159.0"
+		"wrangler": "^4.170.0"
 	}
 }

@@ -30,9 +30,9 @@ pnpm test              # unit tests (src/**/*.test.ts) + tsc --noEmit
 pnpm test:acceptance   # acceptance tests for the example apps
 ```
 
-The acceptance tests (`tests/acceptance/`) exercise both example apps (`example/` on SvelteKit v2, `example-v3/` on SvelteKit v3) in **dev mode** (`vite dev` + the plugin's wrangler sidecar) and **built mode** (`vite build` + `wrangler dev` serving the merged `_worker.js`). They spawn the apps as child processes and drive them headlessly with `fetch` and Node's built-in `WebSocket` — no browser. Each mode verifies the Durable Object echo, the Workflow bot reply, `platform.env` DO/Workflow calls from `+server.ts` routes, and the `scheduled` handler.
+The acceptance tests (`tests/acceptance/`) exercise both example apps (`example/` on adapter-cloudflare 9, `example-adapter-8/` on adapter-cloudflare 8, both on SvelteKit 3) in **dev mode** (`vite dev` + the plugin's wrangler sidecar) and **built mode** (`vite build` + `wrangler dev` serving the merged Worker entry). They spawn the apps as child processes and drive them headlessly with `fetch` and Node's built-in `WebSocket` — no browser. Each mode verifies the Durable Object echo, the Workflow bot reply, `env` DO/Workflow calls from `+server.ts` routes, and the `scheduled` handler.
 
-They need Node >= 26 and the ports listed in `tests/acceptance/ports.ts` (5301–5305, 8787–8789, 9401–9402). If any of them is in use, the run stops right away and names the process holding it. Each app's test file runs in parallel with the others, using its own ports and a private wrangler dev registry, so a full run takes about 15 seconds. Both suites run in CI on every push and pull request (`.github/workflows/ci.yml`).
+They need Node >= 26 and the ports listed in `tests/acceptance/ports.ts` (5301–5305, 8787–8789, 9401–9402). If any of them is in use, the run stops right away and names the process holding it. The test files run one after the other, each with its own ports and a private wrangler dev registry. A full run takes about 20 seconds. Both suites run in CI on every push and pull request (`.github/workflows/ci.yml`).
 
 ### Testing locally
 
@@ -57,7 +57,7 @@ pnpm build
 
 The package exports a single function `addWorkerExports()` that returns two Vite plugins:
 
-1. **Build plugin** (`add-worker-exports`, `apply: 'build'`): Runs in the `closeBundle` hook after SvelteKit's adapter generates `_worker.js`. Bundles the entry point with esbuild and creates a merged worker that re-exports both SvelteKit's default handler and the named DO/Workflow exports.
+1. **Build plugin** (`add-worker-exports`, `apply: 'build'`): Runs in the `buildApp` hook, after SvelteKit's adapter generates its Worker entry (`worker/index.js`, or `_worker.js` with adapter-cloudflare 8). Bundles the entry point with esbuild and creates a merged worker that re-exports both SvelteKit's default handler and the named DO/Workflow exports.
 
 2. **Dev plugin** (`add-worker-exports-dev`, `apply: 'serve'`): Reads the project's wrangler config, creates a temporary copy with `main` overridden to the source entry point, and starts a wrangler dev server via `unstable_startWorker`. Injects `__DEV_WORKER_PORT__` as a compile-time constant.
 

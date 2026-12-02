@@ -2,9 +2,12 @@
  * Vite plugin that makes Durable Objects and Workflows work with SvelteKit
  * on Cloudflare, in both dev and production.
  *
- * **Build mode:** SvelteKit's adapter-cloudflare generates _worker.js with
- * only a default export. Cloudflare requires DO/Workflow classes as named
- * exports. This plugin post-processes the build output to merge them.
+ * **Build mode:** SvelteKit's adapter-cloudflare generates a Worker entry
+ * (`worker/index.js`, or `_worker.js` with adapter 8) with only a default
+ * export. Cloudflare requires DO/Workflow classes as named exports. This
+ * plugin post-processes the build output to merge them.
+ *
+ * Requires SvelteKit 3 and adapter-cloudflare 8 or later.
  *
  * **Dev mode:** `getPlatformProxy` (used by adapter-cloudflare in dev) can't
  * run internal Durable Objects or Workflows. This plugin starts a separate
@@ -63,9 +66,10 @@ export function parseWranglerConfig(path: string, contents: string): unknown {
 const DEFAULT_DEV_PORT = 8787;
 
 /**
- * The build outputs this plugin writes into the adapter's output dir. They are
+ * The build outputs this plugin writes next to the adapter's Worker entry. They are
  * server-side / Durable Object bundles and their source maps — never meant to
- * be downloadable. adapter-cloudflare's generated `.assetsignore` only excludes
+ * be downloadable. adapter-cloudflare 8 writes its Worker into the public assets
+ * directory, and its generated `.assetsignore` only excludes
  * its own outputs (`_worker.js`, `_routes.json`, `_headers`, `_redirects`), so
  * without this Cloudflare would serve these as public static assets, leaking
  * the bundled code and (via the maps' `sourcesContent`) the original
@@ -126,7 +130,7 @@ function getWranglerRegistryPath(): string {
  * Deletes `name`'s dev-registry entry if nothing is listening on its debug
  * port. A sidecar that doesn't shut down cleanly (killed, crashed) leaves its
  * entry behind, and the next sidecar with the same name doesn't replace it:
- * `platform.env` calls then go to the dead address and fail with "Network
+ * binding calls then go to the dead address and fail with "Network
  * connection lost" until the file is deleted. A live entry (e.g. another
  * `vite dev` of the same app) is left alone.
  */
@@ -161,7 +165,11 @@ function isListening(address: string, timeoutMs = 1_000): Promise<boolean> {
 export interface AddWorkerExportsOptions {
 	/** File that exports Durable Object and/or Workflow classes */
 	entryPoint: string;
-	/** Directory containing the SvelteKit-generated _worker.js (default: .svelte-kit/cloudflare) */
+	/**
+	 * The adapter's output directory (default: .svelte-kit/cloudflare). The
+	 * Worker entry is `worker/index.js` in it (adapter-cloudflare 9+) or
+	 * `_worker.js` (adapter-cloudflare 8).
+	 */
 	outputDir?: string;
 	/** Override wrangler config path (default: auto-discovered by wrangler) */
 	wranglerConfig?: string;
@@ -177,8 +185,8 @@ export interface AddWorkerExportsOptions {
 }
 
 /**
- * Returns two Vite plugins: one for build (patches _worker.js) and one for
- * dev (starts a wrangler dev server for Durable Objects).
+ * Returns Vite plugins for build (patches the adapter's Worker entry) and
+ * for dev (starts a wrangler dev server for Durable Objects).
  *
  * The dev plugin injects `__DEV_WORKER_PORT__` as a compile-time constant
  * via Vite's `define`. Declare it in your app's type definitions:
@@ -194,16 +202,6 @@ export function addWorkerExports(options: AddWorkerExportsOptions): Plugin[] {
 	return [buildPlugin(options), ...devPlugins(options)];
 }
 
-/**
- * Patches the adapter-generated `_worker.js`: bundles the named exports into
- * `_extra_exports.js`, renames the original worker to `_sveltekit_worker.js`,
- * and writes a merged `_worker.js`. Idempotent — safe to call from more than
- * one Vite hook; the first call that finds `_worker.js` does the work, later
- * calls see `_sveltekit_worker.js` and return.
- *
- * Returns `true` if it patched (or had already patched), `false` if the
- * adapter hasn't written `_worker.js` yet.
- */
 /**
  * Reads the module `rules` from the wrangler config (auto-discovered, or
  * `options.wranglerConfig` when set) for the build-mode bundle. Wrangler
@@ -229,22 +227,52 @@ export async function readModuleRules(options: AddWorkerExportsOptions): Promise
 	return ((config.rules ?? []) as WranglerRule[]).map(toModuleRule);
 }
 
-async function patchWorker(options: AddWorkerExportsOptions): Promise<boolean> {
+/**
+ * Where the adapter writes the Worker entry, relative to `outputDir`.
+ *
+ * - adapter-cloudflare 9+ writes `worker/index.js` next to a generated
+ *   `worker/wrangler.json` (`no_bundle: true`, every `.js` file in that
+ *   directory uploaded as a module), with the public assets in a sibling
+ *   `client/` directory.
+ * - adapter-cloudflare 8 writes `_worker.js` into the same directory as the
+ *   public assets, so the plugin's outputs must be added to `.assetsignore`
+ *   there.
+ *
+ * Both adapters empty their output directory before writing, so only one of
+ * these exists after a build.
+ */
+const WORKER_LAYOUTS = [
+	{ dir: 'worker', entry: 'index.js', sharedWithAssets: false },
+	{ dir: '.', entry: '_worker.js', sharedWithAssets: true }
+] as const;
+
+/**
+ * Patches the adapter-generated Worker entry (see `WORKER_LAYOUTS`): bundles
+ * the named exports into `_extra_exports.js`, renames the original entry to
+ * `_sveltekit_worker.js`, and writes a merged entry in its place.
+ */
+async function patchWorker(options: AddWorkerExportsOptions): Promise<void> {
 	const outputDir = resolve(options.outputDir ?? '.svelte-kit/cloudflare');
-	const workerPath = resolve(outputDir, '_worker.js');
-	const sveltekitPath = resolve(outputDir, '_sveltekit_worker.js');
-	const exportsPath = resolve(outputDir, '_extra_exports.js');
 
-	// Skip if already patched (idempotent)
-	if (await exists(sveltekitPath)) {
-		return true;
+	let layout: (typeof WORKER_LAYOUTS)[number] | undefined;
+	for (const candidate of WORKER_LAYOUTS) {
+		if (await exists(resolve(outputDir, candidate.dir, candidate.entry))) {
+			layout = candidate;
+			break;
+		}
+	}
+	if (!layout) {
+		throw new Error(
+			`add-worker-exports: found no Worker entry (worker/index.js or _worker.js) in ${outputDir}, ` +
+				'so there is no Worker to add exports to. This plugin needs @sveltejs/adapter-cloudflare 8 ' +
+				'or later (with `worker` not set to `false`). If the adapter writes somewhere else, set `outputDir`.'
+		);
 	}
 
-	// Skip if the adapter hasn't run yet (e.g. during the SSR build phase, or
-	// before SvelteKit v3's `buildApp` hook runs the adapter)
-	if (!(await exists(workerPath))) {
-		return false;
-	}
+	const workerDir = resolve(outputDir, layout.dir);
+	const workerPath = resolve(workerDir, layout.entry);
+	const sveltekitPath = resolve(workerDir, '_sveltekit_worker.js');
+	const exportsPath = resolve(workerDir, '_extra_exports.js');
 
 	// Bundle the named exports.
 	//
@@ -295,20 +323,20 @@ async function patchWorker(options: AddWorkerExportsOptions): Promise<boolean> {
 	);
 
 	// Keep this plugin's server bundles and source maps out of the
-	// publicly-served assets. The adapter regenerates `.assetsignore` every
-	// build with only its own outputs; we append ours here, right after
-	// patching, so it survives each deploy regardless of which hook ran the
-	// patch (v2: `closeBundle`, v3: `buildApp`).
-	const assetsIgnorePath = resolve(outputDir, '.assetsignore');
-	const currentIgnore = (await exists(assetsIgnorePath))
-		? await readFile(assetsIgnorePath, 'utf-8')
-		: '';
-	await writeFile(
-		assetsIgnorePath,
-		mergeAssetsIgnore(currentIgnore, PLUGIN_ASSETS_IGNORE_ENTRIES)
-	);
-
-	return true;
+	// publicly-served assets. adapter-cloudflare 8 regenerates `.assetsignore`
+	// every build with only its own outputs, so we append ours after patching.
+	// adapter-cloudflare 9+ keeps the Worker out of the assets directory, so
+	// there's nothing to hide.
+	if (layout.sharedWithAssets) {
+		const assetsIgnorePath = resolve(outputDir, '.assetsignore');
+		const currentIgnore = (await exists(assetsIgnorePath))
+			? await readFile(assetsIgnorePath, 'utf-8')
+			: '';
+		await writeFile(
+			assetsIgnorePath,
+			mergeAssetsIgnore(currentIgnore, PLUGIN_ASSETS_IGNORE_ENTRIES)
+		);
+	}
 }
 
 function buildPlugin(options: AddWorkerExportsOptions): Plugin {
@@ -317,17 +345,8 @@ function buildPlugin(options: AddWorkerExportsOptions): Plugin {
 		apply: 'build',
 		enforce: 'post',
 
-		// SvelteKit v2 runs the Cloudflare adapter inside `closeBundle`; our
-		// `enforce: 'post'` hook then runs after it and sees `_worker.js`.
-		async closeBundle() {
-			await patchWorker(options);
-		},
-
-		// SvelteKit v3 moved the adapter into Vite's `buildApp` hook, which runs
-		// *after* every `closeBundle`. By that point our `closeBundle` has
-		// already run and skipped (no `_worker.js` yet), so we patch here
-		// instead. `order: 'post'` ensures we run after SvelteKit's own
-		// `buildApp` that generates `_worker.js`. Harmless on v2 (idempotent).
+		// SvelteKit runs the adapter from Vite's `buildApp` hook. `order: 'post'`
+		// runs this after it, once the adapter has written its Worker entry.
 		buildApp: {
 			order: 'post',
 			async handler() {
@@ -441,11 +460,11 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 		await writeFile(tempConfigPath, JSON.stringify(devConfig, null, '\t'));
 
 		// Write a wrangler config for adapter-cloudflare's getPlatformProxy
-		// (used by vite dev for platform.env). It can't run internal DOs or
+		// (used by vite dev for `env` bindings). It can't run internal DOs or
 		// Workflows itself -- those are served by the sidecar above. Rewrite
 		// internal DO and Workflow bindings as cross-worker bindings
-		// (script_name pointing at the sidecar) so platform.env.MY_DO and
-		// platform.env.MY_WORKFLOW calls in +server.ts reach the sidecar via
+		// (script_name pointing at the sidecar) so env.MY_DO and
+		// env.MY_WORKFLOW calls in +server.ts reach the sidecar via
 		// the wrangler dev registry.
 		const proxyConfig = structuredClone(baseConfig);
 
@@ -479,7 +498,7 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 
 	return [
 		// Writes the config files before other plugins' dev-server hooks run.
-		// adapter-cloudflare 8 calls `getPlatformProxy` from its own
+		// adapter-cloudflare calls `getPlatformProxy` from its own
 		// `configureServer`, which reads `.platform-proxy-wrangler.jsonc` and
 		// fails on a fresh checkout if we haven't written it yet. Vite awaits
 		// these hooks in order.
@@ -522,7 +541,7 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 				await removeDeadRegistryEntry(registryPath, registeredSidecarName);
 
 				worker = await unstable_startWorker({
-					config: tempConfigPath,
+					config: tempConfigPath ?? undefined,
 					// Wrangler falls back to CLOUDFLARE_ENV when resolving the
 					// config (and the sidecar's name), but not when choosing which
 					// `.env` / `.dev.vars` files to load: without `env`, only `.env`
