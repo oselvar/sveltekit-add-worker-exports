@@ -154,8 +154,7 @@ export async function postWithRetry(
 				method: 'POST',
 				body,
 				// A same-origin `Origin`, as a browser would send. SvelteKit's CSRF
-				// check rejects text/plain POSTs without one (v3 is stricter than
-				// v2 about a missing header).
+				// check rejects text/plain POSTs without one.
 				headers: { origin: new URL(url).origin },
 				signal: AbortSignal.timeout(10_000)
 			});

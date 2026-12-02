@@ -4,8 +4,8 @@ import { addWorkerExports } from '@oselvar/sveltekit-add-worker-exports';
 import { defineConfig } from 'vite';
 import { fileURLToPath } from 'node:url';
 
-// SvelteKit v3 no longer reads svelte.config.js — kit configuration is passed
-// directly to the `sveltekit(...)` plugin, which is now async.
+// SvelteKit 3 doesn't read svelte.config.js — kit configuration is passed
+// directly to the `sveltekit(...)` plugin, which is async.
 export default defineConfig({
 	plugins: [
 		await sveltekit({

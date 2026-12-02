@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import {
@@ -20,11 +20,13 @@ const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../..');
 export interface App extends AppPorts {
 	name: string;
 	/**
-	 * example-v3 declares a Text rule for `.frag` files in its wrangler.jsonc and
-	 * EchoDO replies to `/frag` with the imported file; example has no `rules`
-	 * config, so its `/sql` reply proves wrangler's default module rules alone.
+	 * Where the adapter writes the Worker entry, relative to
+	 * `.svelte-kit/cloudflare`. adapter-cloudflare 9 (example) writes
+	 * `worker/index.js`, apart from the public assets; adapter-cloudflare 8
+	 * (example-adapter-8) writes `_worker.js` in with the assets, so the plugin
+	 * has to list its outputs in `.assetsignore`.
 	 */
-	userTextRule: boolean;
+	workerEntry: 'worker/index.js' | '_worker.js';
 }
 
 const uniqueRoom = () => `room-${randomUUID()}`;
@@ -36,14 +38,14 @@ const botReply = (message: string) => `🤖 I heard you say: "${message}"`;
  * - **dev mode**: `vite dev` with the plugin's wrangler sidecar. Verifies
  *   the DO echo + workflow reply over WebSocket against the sidecar, that
  *   `+server.ts` routes reach the sidecar's DO/Workflow bindings through
- *   `platform.env` (dev-registry routing), and the `/__scheduled` endpoint.
+ *   `env` bindings (dev-registry routing), and the `/__scheduled` endpoint.
  * - **built mode**: `vite build` then `wrangler dev` serving the merged
- *   `_worker.js` (the exact bundle that gets deployed). Verifies the same
+ *   Worker entry (the exact bundle that gets deployed). Verifies the same
  *   behavior through the production worker, plus the build artifacts.
  *
  * Each app gets its own ports (see ports.ts) and a private wrangler dev
  * registry, so the apps can run in parallel: both register the same worker
- * name, and in a shared registry one app's `platform.env` would reach the
+ * name, and in a shared registry one app's `env` bindings would reach the
  * other app's sidecar.
  */
 export function defineAppSuites(app: App): void {
@@ -127,7 +129,7 @@ export function defineAppSuites(app: App): void {
 			}
 		});
 
-		test('+server.ts route reaches the DO via platform.env (dev registry)', async () => {
+		test('+server.ts route reaches the DO via env (dev registry)', async () => {
 			const room = uniqueRoom();
 			const ws = await WsClient.connect(`ws://localhost:${app.sidecarPort}/ws/${room}`);
 			try {
@@ -139,7 +141,7 @@ export function defineAppSuites(app: App): void {
 			}
 		});
 
-		test('+server.ts route creates a Workflow via platform.env (dev registry)', async () => {
+		test('+server.ts route creates a Workflow via env (dev registry)', async () => {
 			const room = uniqueRoom();
 			const ws = await WsClient.connect(`ws://localhost:${app.sidecarPort}/ws/${room}`);
 			try {
@@ -166,17 +168,15 @@ export function defineAppSuites(app: App): void {
 			}
 		});
 
-		if (app.userTextRule) {
-			test('DO replies with the imported .frag module (user-defined rule)', async () => {
-				const ws = await WsClient.connect(`ws://localhost:${app.sidecarPort}/ws/${uniqueRoom()}`);
-				try {
-					ws.send('/frag');
-					await ws.waitFor((m) => m.includes('hello from frag'), 15_000);
-				} finally {
-					ws.close();
-				}
-			});
-		}
+		test('DO replies with the imported .frag module (user-defined rule)', async () => {
+			const ws = await WsClient.connect(`ws://localhost:${app.sidecarPort}/ws/${uniqueRoom()}`);
+			try {
+				ws.send('/frag');
+				await ws.waitFor((m) => m.includes('hello from frag'), 15_000);
+			} finally {
+				ws.close();
+			}
+		});
 	});
 
 	describe(`${app.name} — built mode (vite build + wrangler dev)`, () => {
@@ -194,8 +194,7 @@ export function defineAppSuites(app: App): void {
 					'--port',
 					String(app.previewPort),
 					'--inspector-port',
-					String(app.inspectorPort),
-					'--test-scheduled'
+					String(app.inspectorPort)
 				],
 				dir,
 				env()
@@ -221,24 +220,27 @@ export function defineAppSuites(app: App): void {
 			await waitForPortClosed(`${baseUrl}/`, 30_000);
 		});
 
-		test('merges the named exports into _worker.js', async () => {
-			const worker = await readFile(join(outDir, '_worker.js'), 'utf-8');
+		test(`merges the named exports into ${app.workerEntry}`, async () => {
+			const workerDir = dirname(join(outDir, app.workerEntry));
+			const worker = await readFile(join(outDir, app.workerEntry), 'utf-8');
 			expect(worker).toContain(`export * from './_extra_exports.js'`);
-			const extra = await readFile(join(outDir, '_extra_exports.js'), 'utf-8');
+			const extra = await readFile(join(workerDir, '_extra_exports.js'), 'utf-8');
 			for (const className of ['EchoDO', 'BotWorkflow', 'VoicedAgent']) {
 				expect(extra).toContain(className);
 			}
 			// The .sql import is inlined as a string by the module-rules
 			// esbuild plugin (wrangler's default `**/*.sql` Text rule).
 			expect(extra).toContain('hello from sql');
-			const assetsIgnore = await readFile(join(outDir, '.assetsignore'), 'utf-8');
-			for (const entry of [
-				'_sveltekit_worker.js',
-				'_sveltekit_worker.js.map',
-				'_extra_exports.js',
-				'_extra_exports.js.map'
-			]) {
-				expect(assetsIgnore).toContain(entry);
+			if (app.workerEntry === '_worker.js') {
+				const assetsIgnore = await readFile(join(outDir, '.assetsignore'), 'utf-8');
+				for (const entry of [
+					'_sveltekit_worker.js',
+					'_sveltekit_worker.js.map',
+					'_extra_exports.js',
+					'_extra_exports.js.map'
+				]) {
+					expect(assetsIgnore).toContain(entry);
+				}
 			}
 		});
 
@@ -259,7 +261,7 @@ export function defineAppSuites(app: App): void {
 			}
 		});
 
-		test('+server.ts route reaches the DO via platform.env', async () => {
+		test('+server.ts route reaches the DO via env', async () => {
 			const room = uniqueRoom();
 			const ws = await WsClient.connect(`ws://localhost:${app.previewPort}/ws/${room}`);
 			try {
@@ -271,7 +273,7 @@ export function defineAppSuites(app: App): void {
 			}
 		});
 
-		test('+server.ts route creates a Workflow via platform.env', async () => {
+		test('+server.ts route creates a Workflow via env', async () => {
 			const room = uniqueRoom();
 			const ws = await WsClient.connect(`ws://localhost:${app.previewPort}/ws/${room}`);
 			try {
@@ -284,8 +286,12 @@ export function defineAppSuites(app: App): void {
 		});
 
 		test('scheduled handler is merged onto the default export', async () => {
-			const res = await fetch(`${baseUrl}/__scheduled?cron=*+*+*+*+*`);
+			// workerd's own trigger route. `--test-scheduled`'s `/__scheduled` is
+			// added by wrangler's bundler, which adapter-cloudflare 9's `no_bundle`
+			// output skips.
+			const res = await fetch(`${baseUrl}/cdn-cgi/handler/scheduled?cron=*+*+*+*+*`);
 			expect(res.status).toBe(200);
+			await expect.poll(() => proc.output()).toContain('Cron fired: * * * * *');
 		});
 
 		test('DO replies with the imported .sql module (wrangler default rules)', async () => {
@@ -298,17 +304,15 @@ export function defineAppSuites(app: App): void {
 			}
 		});
 
-		if (app.userTextRule) {
-			test('DO replies with the imported .frag module (user-defined rule)', async () => {
-				const ws = await WsClient.connect(`ws://localhost:${app.previewPort}/ws/${uniqueRoom()}`);
-				try {
-					ws.send('/frag');
-					await ws.waitFor((m) => m.includes('hello from frag'), 15_000);
-				} finally {
-					ws.close();
-				}
-			});
-		}
+		test('DO replies with the imported .frag module (user-defined rule)', async () => {
+			const ws = await WsClient.connect(`ws://localhost:${app.previewPort}/ws/${uniqueRoom()}`);
+			try {
+				ws.send('/frag');
+				await ws.waitFor((m) => m.includes('hello from frag'), 15_000);
+			} finally {
+				ws.close();
+			}
+		});
 
 		test('plugin bundles are not served as public assets', async () => {
 			for (const path of ['/_extra_exports.js', '/_sveltekit_worker.js.map']) {

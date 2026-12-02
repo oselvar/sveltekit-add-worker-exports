@@ -2,6 +2,9 @@
 	"name": "example",
 	"private": true,
 	"type": "module",
+	"imports": {
+		"#lib/*": "./src/lib/*"
+	},
 	"scripts": {
 		"dev": "vite dev",
 		"build": "vite build",
@@ -14,10 +17,11 @@
 	},
 	"devDependencies": {
 		"@cloudflare/voice": "^0.5.0",
-		"@cloudflare/workers-types": "^5.20261109.1",
+		"@cloudflare/workers-types": "^5.20261129.1",
 		"@oselvar/sveltekit-add-worker-exports": "workspace:*",
-		"@sveltejs/adapter-cloudflare": "^7.2.10",
-		"@sveltejs/kit": "^2.70.4",
+		"@sveltejs/adapter-cloudflare": "^9.0.1",
+		"@sveltejs/kit": "^3.1.1",
+		"@sveltejs/vite-plugin-svelte": "^7.3.1",
 		"agents": "^0.33.0",
 		"esbuild": "^0.28.2",
 		"prettier": "^3.9.10",
@@ -26,6 +30,6 @@
 		"svelte-check": "^4.7.8",
 		"typescript": "^6.0.3",
 		"vite": "^8.3.7",
-		"wrangler": "^4.159.0"
+		"wrangler": "^4.170.0"
 	}
 }

@@ -1,8 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
 
-// Imported as a string via wrangler's default `**/*.sql` Text module rule —
-// works in dev (wrangler sidecar) and build (plugin's esbuild pass) alike.
+// banner.frag is covered by the user-defined `**/*.frag` Text rule in
+// wrangler.jsonc; greeting.sql by wrangler's default `**/*.sql` Text rule.
+// Both import as strings in dev (wrangler sidecar) and build (plugin's
+// esbuild pass) alike.
 // See https://github.com/oselvar/sveltekit-add-worker-exports/issues/8
+import bannerFrag from './banner.frag';
 import greetingSql from './greeting.sql';
 
 type Attachment = { roomName: string };
@@ -31,6 +34,10 @@ export class EchoDO extends DurableObject<Env> {
 
 		if (message === '/sql') {
 			ws.send(greetingSql);
+			return;
+		}
+		if (message === '/frag') {
+			ws.send(bannerFrag);
 			return;
 		}
 
