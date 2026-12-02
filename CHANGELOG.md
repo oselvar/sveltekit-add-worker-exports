@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.0.0](https://github.com/oselvar/sveltekit-add-worker-exports/compare/v2.2.2...v3.0.0) (2026-12-02)
+
+### ⚠ BREAKING CHANGES
+
+* requires SvelteKit 3 and @sveltejs/adapter-cloudflare 8
+  or later. SvelteKit 2 and adapter-cloudflare 7 are no longer supported;
+  stay on 2.x of this plugin for those. Peer dependencies are now
+  @sveltejs/kit >=3, @sveltejs/adapter-cloudflare >=8, vite >=8 and
+  wrangler >=4.98.0.
+
+### Features
+
+* support adapter-cloudflare 9 and drop SvelteKit 2 ([a8085f3](https://github.com/oselvar/sveltekit-add-worker-exports/commit/a8085f37747833be000d8262adc779e4ee1d5137))
+
 ## [2.2.2](https://github.com/oselvar/sveltekit-add-worker-exports/compare/v2.2.1...v2.2.2) (2026-11-11)
 
 ### Bug Fixes
