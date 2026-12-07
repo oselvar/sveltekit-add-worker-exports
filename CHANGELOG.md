@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.1.0](https://github.com/oselvar/sveltekit-add-worker-exports/compare/v3.0.0...v3.1.0) (2026-12-07)
+
+### Features
+
+* skip the dev sidecar in Vitest's Vite server and stop it reliably ([94a9545](https://github.com/oselvar/sveltekit-add-worker-exports/commit/94a954561b0166dc6cd5271f3f1e676f896b83a3))
+
 ## [3.0.0](https://github.com/oselvar/sveltekit-add-worker-exports/compare/v2.2.2...v3.0.0) (2026-12-02)
 
 ### ⚠ BREAKING CHANGES
