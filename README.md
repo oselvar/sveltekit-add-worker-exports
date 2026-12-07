@@ -299,6 +299,8 @@ Caveats:
 | `outputDir` | `string` | No | `.svelte-kit/cloudflare` | The adapter's output directory. The Worker entry is `worker/index.js` in it (adapter 9) or `_worker.js` (adapter 8) |
 | `wranglerConfig` | `string` | No | auto-discovered | Path to wrangler config file |
 | `devPort` | `number` | No | `8787` | Port for the dev worker server |
+| `structuredLogsHandler` | `(log) => void` | No | prints to stdout/stderr | Handles each log line from the sidecar worker. Pass `() => {}` to silence |
+| `sidecar` | `boolean \| 'auto'` | No | `'auto'` | Whether `vite dev` starts the sidecar. `'auto'` starts it except in the Vite server Vitest creates for your tests. A `vite dev` spawned by a test still gets its sidecar |
 
 ## How it works
 
@@ -330,6 +332,8 @@ The plugin reads your wrangler config, creates a temporary config with `main` po
 - Hot-reload when you change DO code
 - Same WebSocket protocol as production
 - Fully typed Durable Object bindings (see below)
+
+The sidecar stops when the Vite server closes, including servers in middleware mode, which have no HTTP server of their own. It isn't started in the Vite server Vitest creates for your tests, so you don't need to leave the plugin out of `vite.config.ts` there. Set `sidecar: true` if those tests do talk to it.
 
 ### Caveat: shared modules load twice
 

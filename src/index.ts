@@ -182,7 +182,41 @@ export interface AddWorkerExportsOptions {
 	 * level) prefixed with the sidecar name. Pass `() => {}` to silence.
 	 */
 	structuredLogsHandler?: (log: { level: string; message: string; timestamp: number }) => void;
+	/**
+	 * Whether `vite dev` starts the wrangler sidecar that runs the Durable
+	 * Objects and Workflows. `'auto'` (the default) starts it except in
+	 * Vitest's own Vite server, which never needs it. A `vite dev` that a
+	 * test spawns still gets its sidecar.
+	 * The config files are written either way, so adapter-cloudflare's
+	 * platform proxy still finds `.platform-proxy-wrangler.jsonc`.
+	 */
+	sidecar?: boolean | 'auto';
 }
+
+/**
+ * Resolves the `sidecar` option: `'auto'` (the default) means on, except in
+ * a Vite server that Vitest created.
+ *
+ * Vitest is recognised by its plugins (`vitest:config` and friends), not by
+ * `process.env.VITEST`: that variable is inherited by child processes, so a
+ * test that spawns a real `vite dev` would lose its sidecar.
+ *
+ * Exported for tests.
+ */
+export function shouldStartSidecar(
+	sidecar: AddWorkerExportsOptions['sidecar'] = 'auto',
+	pluginNames: readonly string[] = []
+): boolean {
+	if (sidecar === 'auto') return !pluginNames.some(isVitestPlugin);
+	return sidecar;
+}
+
+function isVitestPlugin(name: string): boolean {
+	return name === 'vitest' || name.startsWith('vitest:');
+}
+
+/** How long to wait for the sidecar to shut down before giving up on it. */
+const SIDECAR_DISPOSE_TIMEOUT_MS = 5_000;
 
 /**
  * Returns Vite plugins for build (patches the adapter's Worker entry) and
@@ -427,7 +461,8 @@ function devWorkerName(baseConfig: { name?: string }): string {
 
 function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 	const devPort = options.devPort ?? DEFAULT_DEV_PORT;
-	let worker: { dispose: () => Promise<void> } | null = null;
+	let workerStarting: Promise<{ dispose: () => Promise<void> } | null> | null = null;
+	let shutdownPromise: Promise<void> | null = null;
 	let tempConfigPath: string | null = null;
 	let proxyConfigPath: string | null = null;
 	let sidecarName = '';
@@ -496,6 +531,38 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 		await writeFile(proxyConfigPath, JSON.stringify(proxyConfig, null, '\t'));
 	}
 
+	/**
+	 * Disposes the sidecar and deletes the config files. Idempotent: Vite
+	 * calls `closeBundle` once per environment, and the HTTP server's `close`
+	 * event may fire too. Waits for a sidecar that is still starting, and
+	 * gives up on one that won't stop, so the dev server's teardown can't
+	 * hang on it.
+	 */
+	function shutdown(): Promise<void> {
+		shutdownPromise ??= (async () => {
+			// Without a sidecar there is nothing to stop, and the config files
+			// may belong to a `vite dev` running alongside (e.g. Vitest in
+			// watch mode next to the dev server), so leave them be.
+			if (!workerStarting) return;
+			const worker = await workerStarting?.catch(() => null);
+			if (worker) {
+				let timer: NodeJS.Timeout | undefined;
+				await Promise.race([
+					worker.dispose().catch(() => {}),
+					new Promise<void>((resolve) => {
+						timer = setTimeout(resolve, SIDECAR_DISPOSE_TIMEOUT_MS);
+						timer.unref();
+					})
+				]);
+				clearTimeout(timer);
+			}
+			for (const path of [tempConfigPath, proxyConfigPath]) {
+				if (path) await unlink(path).catch(() => {});
+			}
+		})();
+		return shutdownPromise;
+	}
+
 	return [
 		// Writes the config files before other plugins' dev-server hooks run.
 		// adapter-cloudflare calls `getPlatformProxy` from its own
@@ -531,6 +598,15 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 			},
 
 			async configureServer(server) {
+				// Vite runs `closeBundle` from `server.close()` in every mode;
+				// the HTTP server's `close` event covers a server closed directly.
+				// In middleware mode (Vitest, custom servers) there is no HTTP
+				// server at all, so `closeBundle` is the one that counts.
+				server.httpServer?.once('close', () => void shutdown());
+
+				const pluginNames = server.config.plugins.map((plugin) => plugin.name);
+				if (!shouldStartSidecar(options.sidecar, pluginNames)) return;
+
 				// Dynamic import — see readModuleRules for why.
 				const { unstable_startWorker } = await import('wrangler');
 
@@ -540,7 +616,7 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 				const registryPath = getWranglerRegistryPath();
 				await removeDeadRegistryEntry(registryPath, registeredSidecarName);
 
-				worker = await unstable_startWorker({
+				workerStarting = unstable_startWorker({
 					config: tempConfigPath ?? undefined,
 					// Wrangler falls back to CLOUDFLARE_ENV when resolving the
 					// config (and the sidecar's name), but not when choosing which
@@ -576,19 +652,11 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 							)
 					}
 				});
+				await workerStarting;
+			},
 
-				server.httpServer?.on('close', async () => {
-					if (worker) {
-						await worker.dispose();
-						worker = null;
-					}
-					if (tempConfigPath) {
-						await unlink(tempConfigPath).catch(() => {});
-					}
-					if (proxyConfigPath) {
-						await unlink(proxyConfigPath).catch(() => {});
-					}
-				});
+			async closeBundle() {
+				await shutdown();
 			}
 		}
 	];
