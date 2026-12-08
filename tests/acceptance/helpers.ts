@@ -80,12 +80,16 @@ export function startProcess(
  * Runs a command via `pnpm exec` in `cwd` to completion. Resolves with the
  * combined output, rejects (including the output) on a non-zero exit.
  */
-export function runToCompletion(args: string[], cwd: string): Promise<string> {
+export function runToCompletion(
+	args: string[],
+	cwd: string,
+	env: Record<string, string> = {}
+): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const child = spawn('pnpm', ['exec', ...args], {
 			cwd,
 			stdio: ['ignore', 'pipe', 'pipe'],
-			env: baseEnv
+			env: { ...baseEnv, ...env }
 		});
 		let output = '';
 		child.stdout.on('data', (data) => (output += data));

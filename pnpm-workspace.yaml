@@ -1,6 +1,6 @@
 packages:
   - example
-  - example-adapter-8
+  - example-adapter-9
 allowBuilds:
   core-js-pure: true
   esbuild: true
@@ -11,4 +11,4 @@ minimumReleaseAgeExclude:
   - miniflare@4.20260603.0
   - wrangler@4.98.0
   - '@sveltejs/kit@3.0.0'
-  - '@sveltejs/adapter-cloudflare@8.0.0'
+  - '@sveltejs/adapter-cloudflare@9.1.0 || 10.0.0'

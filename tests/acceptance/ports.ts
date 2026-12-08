@@ -20,7 +20,7 @@ export const EXAMPLE_PORTS: AppPorts = {
 	inspectorPort: 9401
 };
 
-export const EXAMPLE_ADAPTER_8_PORTS: AppPorts = {
+export const EXAMPLE_ADAPTER_9_PORTS: AppPorts = {
 	vitePort: 5303,
 	sidecarPort: 8788,
 	previewPort: 5304,
@@ -34,6 +34,6 @@ export const CLOUDFLARE_ENV_PORTS = {
 
 export const ALL_PORTS: number[] = [
 	...Object.values(EXAMPLE_PORTS),
-	...Object.values(EXAMPLE_ADAPTER_8_PORTS),
+	...Object.values(EXAMPLE_ADAPTER_9_PORTS),
 	...Object.values(CLOUDFLARE_ENV_PORTS)
 ];
