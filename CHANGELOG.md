@@ -1,5 +1,17 @@
 # Changelog
 
+## [4.0.0](https://github.com/oselvar/sveltekit-add-worker-exports/compare/v3.1.0...v4.0.0) (2026-12-08)
+
+### ⚠ BREAKING CHANGES
+
+* adapter-cloudflare 8 is no longer supported (use 3.x of
+  this plugin). mergeAssetsIgnore and PLUGIN_ASSETS_IGNORE_ENTRIES are no
+  longer exported.
+
+### Features
+
+* support adapter-cloudflare 10 and drop adapter 8 ([bba59b5](https://github.com/oselvar/sveltekit-add-worker-exports/commit/bba59b58ae43c7fa25cc743fb348fb7114752050))
+
 ## [3.1.0](https://github.com/oselvar/sveltekit-add-worker-exports/compare/v3.0.0...v3.1.0) (2026-12-07)
 
 ### Features
