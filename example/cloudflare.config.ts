@@ -14,6 +14,9 @@ export default defineConfig({
 			// How long BotWorkflow "thinks" before replying. The acceptance tests
 			// set BOT_THINK_SECONDS=0 (this file runs in Node, so it can read it).
 			BOT_THINK_SECONDS: bindings.text(process.env.BOT_THINK_SECONDS ?? '2'),
+			// Written by a +server.ts route, read by EchoDO in the sidecar: in dev,
+			// both must see the same local state.
+			NOTES: bindings.r2({ name: 'echo-example-notes' }),
 			ECHO: bindings.durableObject({ worker: name, exportName: 'EchoDO' }),
 			VOICED_AGENT: bindings.durableObject({ worker: name, exportName: 'VoicedAgent' }),
 			BOT_WORKFLOW: bindings.workflow({

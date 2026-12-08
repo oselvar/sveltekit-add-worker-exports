@@ -40,6 +40,12 @@ export class EchoDO extends DurableObject<Env> {
 			ws.send(bannerFrag);
 			return;
 		}
+		// `/note <key>` reads an R2 object that a +server.ts route wrote.
+		if (typeof message === 'string' && message.startsWith('/note ')) {
+			const object = await this.env.NOTES.get(message.slice('/note '.length));
+			ws.send(object ? await object.text() : '<no note>');
+			return;
+		}
 
 		for (const client of this.ctx.getWebSockets()) {
 			client.send(message);

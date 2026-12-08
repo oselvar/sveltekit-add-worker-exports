@@ -13,8 +13,10 @@ export default defineConfig({
 				platformProxy: {
 					configPath: '.platform-proxy-wrangler.jsonc',
 					// Must be absolute: miniflare 5 rejects Workflow calls when the persist
-					// path is relative ("Invalid workflow name").
-					persist: { path: fileURLToPath(new URL('.wrangler/state', import.meta.url)) }
+					// path is relative ("Invalid workflow name"). Must end in
+					// `.wrangler/state/v3`, where the sidecar persists, so routes and the
+					// sidecar's Durable Objects and Workflows share local state.
+					persist: { path: fileURLToPath(new URL('.wrangler/state/v3', import.meta.url)) }
 				}
 			})
 		}),

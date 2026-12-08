@@ -18,6 +18,9 @@
 	"assets": {
 		"binding": "ASSETS"
 	},
+	// Written by a +server.ts route, read by EchoDO in the sidecar: in dev,
+	// both must see the same local state.
+	"r2_buckets": [{ "binding": "NOTES", "bucket_name": "echo-example-notes" }],
 	"durable_objects": {
 		"bindings": [
 			{

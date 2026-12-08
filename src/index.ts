@@ -438,11 +438,21 @@ async function readCloudflareConfig(path: string, mode: string): Promise<BaseCon
 			{ cause }
 		);
 	}
-	const { result } = await cloudflareConfig.loadAndParseConfig(path, { isPreview: false, mode });
-	if (!result.success) {
-		throw new Error(`add-worker-exports: invalid ${CLOUDFLARE_CONFIG_FILE}: ${result.error.message}`);
+	// rc.8 returns `{ config, dependencies }` and throws `ConfigValidationError`
+	// on an invalid config; rc.7 returned `{ result }`, a Zod safe-parse result.
+	const loaded: any = await cloudflareConfig.loadAndParseConfig(path, { isPreview: false, mode });
+	let parsed: unknown;
+	if (loaded.result) {
+		if (!loaded.result.success) {
+			throw new Error(
+				`add-worker-exports: invalid ${CLOUDFLARE_CONFIG_FILE}: ${loaded.result.error.message}`
+			);
+		}
+		parsed = loaded.result.data;
+	} else {
+		parsed = loaded.config;
 	}
-	const config: any = cloudflareConfig.convertToWranglerConfig(result.data);
+	const config: any = cloudflareConfig.convertToWranglerConfig(parsed as any);
 	const internal = <T extends { script_name?: string }>(binding: T): T => {
 		if (binding.script_name !== config.name) return binding;
 		const { script_name: _self, ...rest } = binding;
@@ -548,6 +558,16 @@ const ADAPTER_10_PLATFORM_SETUP = '__sveltekit_cloudflare_platform_setup';
  * The proxy persists to `.cloudflare/state/v3`, as the adapter's does with
  * its default `persistState`.
  */
+/**
+ * Where adapter 10's platform proxy and the dev sidecar persist local state
+ * (D1, R2, KV, Durable Object storage, Workflows), so routes and the
+ * sidecar's Durable Objects and Workflows see the same data.
+ *
+ * `getPlatformProxy` takes the `v3` directory itself as `persist.path`;
+ * `unstable_startWorker` takes its parent as `dev.persist` and appends `v3`.
+ */
+const ADAPTER_10_PERSIST_ROOT = '.cloudflare/state';
+
 async function startAdapter10Proxy(configPath: string, root: string): Promise<void> {
 	const shared = globalThis as unknown as Record<string, Adapter10PlatformSetup | undefined>;
 	if (shared[ADAPTER_10_PLATFORM_SETUP]) return;
@@ -557,7 +577,7 @@ async function startAdapter10Proxy(configPath: string, root: string): Promise<vo
 		servers: 0,
 		proxy: getPlatformProxy({
 			configPath,
-			persist: { path: resolve(root, '.cloudflare/state/v3') }
+			persist: { path: resolve(root, ADAPTER_10_PERSIST_ROOT, 'v3') }
 		})
 	};
 }
@@ -758,6 +778,12 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 					// be older.
 					dev: {
 						registry: registryPath,
+						// With adapter 10, persist where the platform proxy does (see
+						// startAdapter10Proxy). Otherwise wrangler's default,
+						// `.wrangler/state`, which is where adapter 9's proxy persists
+						// by default.
+						persist:
+							configKind === 'cloudflare' ? resolve(root, ADAPTER_10_PERSIST_ROOT) : undefined,
 						testScheduled: true,
 						structuredLogsHandler
 					} as Parameters<typeof unstable_startWorker>[0]['dev'],

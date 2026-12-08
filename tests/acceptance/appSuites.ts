@@ -198,6 +198,19 @@ export function defineAppSuites(app: App): void {
 			}
 		});
 
+		test('DO in the sidecar reads the R2 object a +server.ts route wrote (shared local state)', async () => {
+			const key = `note-${randomUUID()}`;
+			const res = await postWithRetry(`${viteUrl}/api/note/${key}`, 'written by the route');
+			expect(await res.text()).toBe('ok');
+			const ws = await WsClient.connect(`ws://localhost:${app.sidecarPort}/ws/${uniqueRoom()}`);
+			try {
+				ws.send(`/note ${key}`);
+				await ws.waitFor((m) => m === 'written by the route', 15_000);
+			} finally {
+				ws.close();
+			}
+		});
+
 		test('scheduled handler can be fired through the sidecar', async () => {
 			const res = await fetch(`${sidecarUrl}/__scheduled?cron=*+*+*+*+*`);
 			expect(res.status).toBe(200);
@@ -305,6 +318,19 @@ export function defineAppSuites(app: App): void {
 				const res = await postWithRetry(`${baseUrl}/api/bot/${room}`, 'ping');
 				expect(await res.text()).toMatch(/\S/);
 				await ws.waitFor((m) => m === botReply('ping'), 30_000);
+			} finally {
+				ws.close();
+			}
+		});
+
+		test('DO reads the R2 object a +server.ts route wrote', async () => {
+			const key = `note-${randomUUID()}`;
+			const res = await postWithRetry(`${baseUrl}/api/note/${key}`, 'written by the route');
+			expect(await res.text()).toBe('ok');
+			const ws = await WsClient.connect(`ws://localhost:${app.previewPort}/ws/${uniqueRoom()}`);
+			try {
+				ws.send(`/note ${key}`);
+				await ws.waitFor((m) => m === 'written by the route', 15_000);
 			} finally {
 				ws.close();
 			}

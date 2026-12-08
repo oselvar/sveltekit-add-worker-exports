@@ -91,7 +91,7 @@ The plugin reads `cloudflare.config.ts` (evaluated with the Vite mode, like the 
 In dev, the adapter's platform proxy can't run your Durable Objects and Workflows: its worker is empty, so workerd refuses to start ("has no such named entrypoint"). The plugin writes `.platform-proxy-wrangler.jsonc`, a copy of your config whose Durable Object and Workflow bindings point at the sidecar (`script_name`), and starts the platform proxy from it before the adapter starts its own. `env.MY_DO` and `env.MY_WORKFLOW` calls in `+server.ts` then reach the sidecar via the wrangler dev registry.
 
 > [!NOTE]
-> Adapter 10 has no option to give its platform proxy another config, so the plugin hands it the proxy through the global the adapter shares proxies with (`__sveltekit_cloudflare_platform_setup`). That's an internal of the adapter, which is why this version of the plugin supports adapter 10 and not later majors. The proxy keeps its local state in `.cloudflare/state/v3`, the adapter's default, so the adapter's `persistState` option doesn't apply to it.
+> Adapter 10 has no option to give its platform proxy another config, so the plugin hands it the proxy through the global the adapter shares proxies with (`__sveltekit_cloudflare_platform_setup`). That's an internal of the adapter, which is why this version of the plugin supports adapter 10 and not later majors. The proxy keeps its local state in `.cloudflare/state/v3`, the adapter's default, so the adapter's `persistState` option doesn't apply to it. The dev sidecar keeps its state there too, so routes and your Durable Objects and Workflows share the same local D1 databases, R2 buckets and KV namespaces.
 
 ### adapter-cloudflare 9
 
@@ -109,7 +109,7 @@ export default defineConfig({
       adapter: adapter({
         platformProxy: {
           configPath: '.platform-proxy-wrangler.jsonc',
-          persist: { path: fileURLToPath(new URL('.wrangler/state', import.meta.url)) }
+          persist: { path: fileURLToPath(new URL('.wrangler/state/v3', import.meta.url)) }
         }
       })
     }),
@@ -122,6 +122,8 @@ Without this config path, `getPlatformProxy` would try to run the DO/Workflow cl
 
 > [!IMPORTANT]
 > **Always set `persist.path` to an absolute path**, as above. Leaving `persist` out is not enough: the default path is relative too. With wrangler 4.129 and later, every Workflow `create()` call in `vite dev` then fails with `Failed to wait for persisted workflow instance '…' deletion`, because miniflare rejects relative persist paths for Workflows.
+>
+> **End the path in `.wrangler/state/v3`**, as above. The dev sidecar keeps its local state (D1, R2, KV, Durable Object storage, Workflows) in `.wrangler/state/v3`, and `getPlatformProxy` uses `persist.path` as it is. With `.wrangler/state`, your routes and your Durable Objects and Workflows each see their own copy of every D1 database and R2 bucket. Earlier versions of this README said `.wrangler/state`: if yours does, change it.
 
 Don't set `main` in your wrangler config. adapter-cloudflare 9 sets the Worker entry itself, and refuses to start if `main` points into `.svelte-kit/cloudflare`. You don't need `assets.directory` either. The adapter writes its own config to `.svelte-kit/cloudflare/worker/wrangler.json`, and `wrangler dev` and `wrangler deploy` pick it up through `.wrangler/deploy/config.json`.
 
