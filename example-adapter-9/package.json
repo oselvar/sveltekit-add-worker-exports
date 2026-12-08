@@ -16,20 +16,21 @@
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
 	},
 	"devDependencies": {
+		"@babel/core": "^8.1.5",
 		"@cloudflare/voice": "^0.5.0",
-		"@cloudflare/workers-types": "^5.20261203.1",
+		"@cloudflare/workers-types": "^5.20261207.1",
 		"@oselvar/sveltekit-add-worker-exports": "workspace:*",
 		"@sveltejs/adapter-cloudflare": "^9.1.0",
-		"@sveltejs/kit": "^3.5.0",
+		"@sveltejs/kit": "^3.5.2",
 		"@sveltejs/vite-plugin-svelte": "^7.3.3",
-		"agents": "^0.35.0",
+		"agents": "^0.35.1",
 		"esbuild": "^0.28.2",
 		"prettier": "^3.10.2",
 		"prettier-plugin-svelte": "^4.2.0",
 		"svelte": "^5.60.2",
 		"svelte-check": "^4.7.9",
-		"typescript": "^7.1.1-rc",
-		"vite": "^8.4.1",
-		"wrangler": "^4.171.1"
+		"typescript": "7.1.1-rc",
+		"vite": "^8.4.2",
+		"wrangler": "^4.172.0"
 	}
 }
