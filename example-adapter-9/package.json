@@ -1,5 +1,5 @@
 {
-	"name": "example-adapter-8",
+	"name": "example-adapter-9",
 	"private": true,
 	"type": "module",
 	"imports": {
@@ -17,19 +17,19 @@
 	},
 	"devDependencies": {
 		"@cloudflare/voice": "^0.5.0",
-		"@cloudflare/workers-types": "^5.20261129.1",
+		"@cloudflare/workers-types": "^5.20261203.1",
 		"@oselvar/sveltekit-add-worker-exports": "workspace:*",
-		"@sveltejs/adapter-cloudflare": "^8.0.2",
-		"@sveltejs/kit": "^3.1.1",
-		"@sveltejs/vite-plugin-svelte": "^7.3.1",
-		"agents": "^0.33.0",
+		"@sveltejs/adapter-cloudflare": "^9.1.0",
+		"@sveltejs/kit": "^3.5.0",
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"agents": "^0.35.0",
 		"esbuild": "^0.28.2",
-		"prettier": "^3.9.10",
-		"prettier-plugin-svelte": "^4.1.1",
-		"svelte": "^5.57.3",
-		"svelte-check": "^4.7.8",
-		"typescript": "^6.0.3",
-		"vite": "^8.3.7",
-		"wrangler": "^4.170.0"
+		"prettier": "^3.10.2",
+		"prettier-plugin-svelte": "^4.2.0",
+		"svelte": "^5.60.2",
+		"svelte-check": "^4.7.9",
+		"typescript": "^7.1.1-rc",
+		"vite": "^8.4.1",
+		"wrangler": "^4.171.1"
 	}
 }

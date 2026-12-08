@@ -19,15 +19,58 @@ const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../..');
 
 export interface App extends AppPorts {
 	name: string;
-	/**
-	 * Where the adapter writes the Worker entry, relative to
-	 * `.svelte-kit/cloudflare`. adapter-cloudflare 9 (example) writes
-	 * `worker/index.js`, apart from the public assets; adapter-cloudflare 8
-	 * (example-adapter-8) writes `_worker.js` in with the assets, so the plugin
-	 * has to list its outputs in `.assetsignore`.
-	 */
-	workerEntry: 'worker/index.js' | '_worker.js';
+	/** The app's adapter-cloudflare major version. */
+	adapter: 9 | 10;
 }
+
+/**
+ * How each adapter's build is laid out and served locally.
+ *
+ * - adapter 9 writes the Worker to `.svelte-kit/cloudflare/worker/index.js`
+ *   and points wrangler at it, so `wrangler dev` serves the build.
+ *   workerd's own `/cdn-cgi/handler/scheduled` fires the cron handler.
+ * - adapter 10 writes the Worker to `.cloudflare/output/v1/workers/default/`
+ *   and serves it with `vite preview` (the Cloudflare Vite plugin, in
+ *   workerd). Its local explorer API fires the cron handler.
+ */
+interface BuiltMode {
+	outDir: string;
+	workerEntry: string;
+	serveCommand: (app: App) => string[];
+	serverName: string;
+	fireScheduled: (baseUrl: string) => Promise<Response>;
+}
+
+const BUILT_MODES: Record<App['adapter'], BuiltMode> = {
+	9: {
+		outDir: '.svelte-kit/cloudflare',
+		workerEntry: 'worker/index.js',
+		serveCommand: (app) => [
+			'wrangler',
+			'dev',
+			'--port',
+			String(app.previewPort),
+			'--inspector-port',
+			String(app.inspectorPort)
+		],
+		serverName: 'wrangler dev',
+		// `--test-scheduled`'s `/__scheduled` is added by wrangler's bundler,
+		// which adapter-cloudflare 9's `no_bundle` output skips.
+		fireScheduled: (baseUrl) => fetch(`${baseUrl}/cdn-cgi/handler/scheduled?cron=*+*+*+*+*`)
+	},
+	10: {
+		outDir: '.cloudflare/output',
+		workerEntry: 'v1/workers/default/bundle/index.js',
+		serveCommand: (app) => ['vite', 'preview', '--port', String(app.previewPort), '--strictPort'],
+		serverName: 'vite preview',
+		fireScheduled: (baseUrl) =>
+			fetch(`${baseUrl}/cdn-cgi/local/explorer/api/local/scheduled?worker=echo-example`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ cron: '* * * * *' })
+			})
+	}
+};
 
 const uniqueRoom = () => `room-${randomUUID()}`;
 const botReply = (message: string) => `🤖 I heard you say: "${message}"`;
@@ -39,9 +82,10 @@ const botReply = (message: string) => `🤖 I heard you say: "${message}"`;
  *   the DO echo + workflow reply over WebSocket against the sidecar, that
  *   `+server.ts` routes reach the sidecar's DO/Workflow bindings through
  *   `env` bindings (dev-registry routing), and the `/__scheduled` endpoint.
- * - **built mode**: `vite build` then `wrangler dev` serving the merged
- *   Worker entry (the exact bundle that gets deployed). Verifies the same
- *   behavior through the production worker, plus the build artifacts.
+ * - **built mode**: `vite build`, then the merged Worker entry (the exact
+ *   bundle that gets deployed) served locally (see `BUILT_MODES`). Verifies
+ *   the same behavior through the production worker, plus the build
+ *   artifacts.
  *
  * Each app gets its own ports (see ports.ts) and a private wrangler dev
  * registry, so the apps can run in parallel: both register the same worker
@@ -53,7 +97,8 @@ export function defineAppSuites(app: App): void {
 	const env = () => ({
 		WRANGLER_REGISTRY_PATH: registryPath,
 		// Lets the vars below override wrangler.jsonc `vars`, in both the
-		// sidecar and `wrangler dev`.
+		// sidecar and `wrangler dev`. (The adapter 10 app's cloudflare.config.ts
+		// reads BOT_THINK_SECONDS from process.env itself.)
 		CLOUDFLARE_INCLUDE_PROCESS_ENV: 'true',
 		// BotWorkflow sleeps 2s by default to demo durable sleep; 8 tests wait
 		// for its reply.
@@ -179,31 +224,22 @@ export function defineAppSuites(app: App): void {
 		});
 	});
 
-	describe(`${app.name} — built mode (vite build + wrangler dev)`, () => {
+	const built = BUILT_MODES[app.adapter];
+
+	describe(`${app.name} — built mode (vite build + ${built.serverName})`, () => {
 		const baseUrl = `http://localhost:${app.previewPort}`;
-		const outDir = join(dir, '.svelte-kit', 'cloudflare');
+		const outDir = join(dir, built.outDir);
 		let proc: ManagedProcess;
 
 		beforeAll(async () => {
 			await rm(outDir, { recursive: true, force: true });
-			await runToCompletion(['vite', 'build'], dir);
-			proc = startProcess(
-				[
-					'wrangler',
-					'dev',
-					'--port',
-					String(app.previewPort),
-					'--inspector-port',
-					String(app.inspectorPort)
-				],
-				dir,
-				env()
-			);
+			await runToCompletion(['vite', 'build'], dir, env());
+			proc = startProcess(built.serveCommand(app), dir, env());
 			try {
 				await waitForHttp(`${baseUrl}/`, 120_000, (res) => res.ok);
 			} catch (error) {
 				await proc.kill();
-				throw new Error(`${error}\n--- wrangler dev output ---\n${proc.output()}`);
+				throw new Error(`${error}\n--- ${built.serverName} output ---\n${proc.output()}`);
 			}
 		});
 
@@ -211,7 +247,7 @@ export function defineAppSuites(app: App): void {
 		// "Internal Error" to the client.
 		beforeEach(({ onTestFailed }) => {
 			onTestFailed(() => {
-				console.error(`--- ${app.name} wrangler dev output (last 8000 chars) ---\n${proc?.output().slice(-8000)}`);
+				console.error(`--- ${app.name} ${built.serverName} output (last 8000 chars) ---\n${proc?.output().slice(-8000)}`);
 			});
 		});
 
@@ -220,9 +256,9 @@ export function defineAppSuites(app: App): void {
 			await waitForPortClosed(`${baseUrl}/`, 30_000);
 		});
 
-		test(`merges the named exports into ${app.workerEntry}`, async () => {
-			const workerDir = dirname(join(outDir, app.workerEntry));
-			const worker = await readFile(join(outDir, app.workerEntry), 'utf-8');
+		test(`merges the named exports into ${built.workerEntry}`, async () => {
+			const workerDir = dirname(join(outDir, built.workerEntry));
+			const worker = await readFile(join(outDir, built.workerEntry), 'utf-8');
 			expect(worker).toContain(`export * from './_extra_exports.js'`);
 			const extra = await readFile(join(workerDir, '_extra_exports.js'), 'utf-8');
 			for (const className of ['EchoDO', 'BotWorkflow', 'VoicedAgent']) {
@@ -231,17 +267,6 @@ export function defineAppSuites(app: App): void {
 			// The .sql import is inlined as a string by the module-rules
 			// esbuild plugin (wrangler's default `**/*.sql` Text rule).
 			expect(extra).toContain('hello from sql');
-			if (app.workerEntry === '_worker.js') {
-				const assetsIgnore = await readFile(join(outDir, '.assetsignore'), 'utf-8');
-				for (const entry of [
-					'_sveltekit_worker.js',
-					'_sveltekit_worker.js.map',
-					'_extra_exports.js',
-					'_extra_exports.js.map'
-				]) {
-					expect(assetsIgnore).toContain(entry);
-				}
-			}
 		});
 
 		test('serves the app page', async () => {
@@ -286,10 +311,7 @@ export function defineAppSuites(app: App): void {
 		});
 
 		test('scheduled handler is merged onto the default export', async () => {
-			// workerd's own trigger route. `--test-scheduled`'s `/__scheduled` is
-			// added by wrangler's bundler, which adapter-cloudflare 9's `no_bundle`
-			// output skips.
-			const res = await fetch(`${baseUrl}/cdn-cgi/handler/scheduled?cron=*+*+*+*+*`);
+			const res = await built.fireScheduled(baseUrl);
 			expect(res.status).toBe(200);
 			await expect.poll(() => proc.output()).toContain('Cron fired: * * * * *');
 		});

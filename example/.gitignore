@@ -1,5 +1,6 @@
 node_modules
 .svelte-kit
 .wrangler
+.cloudflare
 .dev-worker-wrangler.jsonc
 .platform-proxy-wrangler.jsonc
