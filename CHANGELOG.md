@@ -1,5 +1,11 @@
 # Changelog
 
+## [4.0.1](https://github.com/oselvar/sveltekit-add-worker-exports/compare/v4.0.0...v4.0.1) (2026-12-08)
+
+### Bug Fixes
+
+* read cloudflare.config.ts with @cloudflare/config rc.8 and share dev state with the sidecar ([ca1ad5e](https://github.com/oselvar/sveltekit-add-worker-exports/commit/ca1ad5e464746e02eb96e1abd227d136af53cfc0))
+
 ## [4.0.0](https://github.com/oselvar/sveltekit-add-worker-exports/compare/v3.1.0...v4.0.0) (2026-12-08)
 
 ### ⚠ BREAKING CHANGES
