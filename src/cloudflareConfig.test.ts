@@ -12,7 +12,13 @@ describe('cloudflare.config.ts (adapter-cloudflare 10)', () => {
 	});
 
 	it('is converted to a wrangler config with the bindings to its own classes internal', async () => {
-		const { kind, config } = await readBaseConfig({}, { root });
+		const { kind, config, ownBindings, sidecarBindings } = await readBaseConfig(
+			{},
+			{ root, mode: 'production' }
+		);
+
+		expect(ownBindings).toEqual(['ECHO', 'BOT_WORKFLOW']);
+		expect(sidecarBindings).toEqual([]);
 
 		expect(kind).toBe('cloudflare');
 		expect(config.name).toBe('fixture-worker');
@@ -24,6 +30,21 @@ describe('cloudflare.config.ts (adapter-cloudflare 10)', () => {
 			{ binding: 'BOT_WORKFLOW', name: 'bot-workflow', class_name: 'BotWorkflow' }
 		]);
 		expect(Object.keys(config.exports)).toEqual(['EchoDO', 'BotWorkflow']);
+	});
+
+	it('has the bindings to the dev sidecar internal too', async () => {
+		const { config, ownBindings, sidecarBindings } = await readBaseConfig({}, { root });
+
+		expect(ownBindings).toEqual([]);
+		expect(sidecarBindings).toEqual(['ECHO', 'BOT_WORKFLOW']);
+		expect(config.name).toBe('fixture-worker');
+		expect(config.durable_objects.bindings).toEqual([
+			{ name: 'ECHO', class_name: 'EchoDO' },
+			{ name: 'OTHER', class_name: 'OtherDO', script_name: 'other-worker' }
+		]);
+		expect(config.workflows).toEqual([
+			{ binding: 'BOT_WORKFLOW', name: 'bot-workflow', class_name: 'BotWorkflow' }
+		]);
 	});
 
 	it('is evaluated with the Vite mode', async () => {
