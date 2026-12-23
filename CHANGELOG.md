@@ -1,5 +1,18 @@
 # Changelog
 
+## [5.0.0](https://github.com/oselvar/sveltekit-add-worker-exports/compare/v4.0.1...v5.0.0) (2026-12-23)
+
+### ⚠ BREAKING CHANGES
+
+* with adapter-cloudflare 10, cloudflare.config.ts must bind
+  Durable Objects and Workflows to `devWorkerName(name)` in development (see
+  the README). adapter-cloudflare 10.0.0 is no longer supported; use 10.0.1
+  or later. Adapter 9 is unaffected.
+
+### Features
+
+* support adapter-cloudflare 10.0.1 and later ([3c2d310](https://github.com/oselvar/sveltekit-add-worker-exports/commit/3c2d310342b691c49a2922165b6415e9fc58b091))
+
 ## [4.0.1](https://github.com/oselvar/sveltekit-add-worker-exports/compare/v4.0.0...v4.0.1) (2026-12-08)
 
 ### Bug Fixes
