@@ -10,6 +10,10 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
+		},
+		"./config": {
+			"types": "./dist/config.d.ts",
+			"import": "./dist/config.js"
 		}
 	},
 	"bin": {
@@ -34,7 +38,7 @@
 	],
 	"peerDependencies": {
 		"@cloudflare/config": "^1.0.0-rc.7",
-		"@sveltejs/adapter-cloudflare": "^9.0.0 || ^10.0.0",
+		"@sveltejs/adapter-cloudflare": "^9.0.0 || ^10.0.1",
 		"@sveltejs/kit": ">=3",
 		"esbuild": ">=0.17",
 		"miniflare": ">=4",

@@ -2,7 +2,7 @@
 
 A Vite plugin that makes any class-based Cloudflare Worker export (Durable Objects, Workflows, `WorkerEntrypoint` RPC, voice agents, …) and any non-fetch handler (`scheduled`, `queue`, `email`, `tail`, `trace`) work with SvelteKit on Cloudflare, in both dev and production.
 
-Requires **SvelteKit 3** and `@sveltejs/adapter-cloudflare` 9 or 10 (see [`example/`](example) for adapter 10 and [`example-adapter-9/`](example-adapter-9) for adapter 9). The setup below is for adapter 10, which is configured with `cloudflare.config.ts`; [adapter-cloudflare 9](#adapter-cloudflare-9) lists what differs for a wrangler config. Adapter 8 is supported up to version 3.x of this plugin, and SvelteKit 2 up to version 2.x.
+Requires **SvelteKit 3** and `@sveltejs/adapter-cloudflare` 9 or 10.0.1 and later (see [`example/`](example) for adapter 10 and [`example-adapter-9/`](example-adapter-9) for adapter 9). The setup below is for adapter 10, which is configured with `cloudflare.config.ts`; [adapter-cloudflare 9](#adapter-cloudflare-9) lists what differs for a wrangler config. Adapter 8 is supported up to version 3.x of this plugin, and SvelteKit 2 up to version 2.x.
 
 **Build mode:** SvelteKit's `adapter-cloudflare` generates a Worker entry with only a default export (the fetch handler). Cloudflare Workers requires class-based bindings (Durable Objects, Workflows, `WorkerEntrypoint`, etc.) to be **named exports**, and non-fetch handlers (`scheduled`, `queue`, `email`, …) to be **methods on the default export**. This plugin post-processes the build output to merge both kinds onto SvelteKit's worker.
 
@@ -41,31 +41,38 @@ Workflow classes (extending `WorkflowEntrypoint`) are exported the same way as D
 
 If clients need to talk directly to the dev sidecar over HTTP (e.g. WebSockets), also export a default fetch handler — see [WebSockets](#websockets) below.
 
-Declare the classes under `exports` in `cloudflare.config.ts`, and bind them with your own Worker's name as `worker`:
+Declare the classes under `exports` in `cloudflare.config.ts`. Bind them to the plugin's dev sidecar (`devWorkerName(name)`) in development, and to your own Worker otherwise:
 
 ```typescript
 // cloudflare.config.ts
 import { bindings, defineConfig, exports, triggers } from '@cloudflare/config';
+import { devWorkerName } from '@oselvar/sveltekit-add-worker-exports/config';
 
 const name = 'my-app';
 
-export default defineConfig({
-  worker: {
-    name,
-    compatibilityDate: '2026-05-13',
-    compatibilityFlags: ['nodejs_compat'],
-    env: {
-      MY_DO: bindings.durableObject({ worker: name, exportName: 'MyDurableObject' }),
-      MY_WORKFLOW: bindings.workflow({ name: 'my-workflow', worker: name, exportName: 'MyWorkflow' })
-    },
-    exports: {
-      MyDurableObject: exports.durableObject({ storage: 'sqlite' }),
-      MyWorkflow: exports.workflow({ name: 'my-workflow' })
-    },
-    triggers: [triggers.scheduled({ schedule: '*/5 * * * *' })]
-  }
+export default defineConfig(({ mode }) => {
+  // In `vite dev`, your Durable Objects and Workflows run in the sidecar
+  const worker = mode === 'development' ? devWorkerName(name) : name;
+  return {
+    worker: {
+      name,
+      compatibilityDate: '2026-05-13',
+      compatibilityFlags: ['nodejs_compat'],
+      env: {
+        MY_DO: bindings.durableObject({ worker, exportName: 'MyDurableObject' }),
+        MY_WORKFLOW: bindings.workflow({ name: 'my-workflow', worker, exportName: 'MyWorkflow' })
+      },
+      exports: {
+        MyDurableObject: exports.durableObject({ storage: 'sqlite' }),
+        MyWorkflow: exports.workflow({ name: 'my-workflow' })
+      },
+      triggers: [triggers.scheduled({ schedule: '*/5 * * * *' })]
+    }
+  };
 });
 ```
+
+`mode` is the Vite mode: `development` in `vite dev`, `production` in `vite build`. If you run a dev server in another mode (`vite dev --mode staging`, or Vitest, whose mode is `test`), bind to the sidecar in that mode too. The plugin fails with a message that says so when `vite dev` finds a class bound to your own Worker, and when `vite build` finds one bound to the sidecar.
 
 Don't set `entrypoint`: the adapter sets the Worker entry itself.
 
@@ -88,10 +95,10 @@ export default defineConfig({
 
 The plugin reads `cloudflare.config.ts` (evaluated with the Vite mode, like the Cloudflare Vite plugin does) and converts it to a wrangler config with `@cloudflare/config`. For the dev sidecar it sets `main` to your source entry.
 
-In dev, the adapter's platform proxy can't run your Durable Objects and Workflows: its worker is empty, so workerd refuses to start ("has no such named entrypoint"). The plugin writes `.platform-proxy-wrangler.jsonc`, a copy of your config whose Durable Object and Workflow bindings point at the sidecar (`script_name`), and starts the platform proxy from it before the adapter starts its own. `env.MY_DO` and `env.MY_WORKFLOW` calls in `+server.ts` then reach the sidecar via the wrangler dev registry.
+In dev, the adapter's platform proxy can't run your Durable Objects and Workflows: its worker is empty, so workerd refuses to start when a binding names a class of your own Worker ("has no such named entrypoint"). Bound to the sidecar instead, `env.MY_DO` and `env.MY_WORKFLOW` calls in `+server.ts` reach it via the wrangler dev registry. The plugin makes those bindings internal again in the sidecar's own config, so `wrangler types` sees your classes.
 
 > [!NOTE]
-> Adapter 10 has no option to give its platform proxy another config, so the plugin hands it the proxy through the global the adapter shares proxies with (`__sveltekit_cloudflare_platform_setup`). That's an internal of the adapter, which is why this version of the plugin supports adapter 10 and not later majors. The proxy keeps its local state in `.cloudflare/state/v3`, the adapter's default, so the adapter's `persistState` option doesn't apply to it. The dev sidecar keeps its state there too, so routes and your Durable Objects and Workflows share the same local D1 databases, R2 buckets and KV namespaces.
+> The dev sidecar keeps its local state in `.cloudflare/state`, where the adapter's platform proxy keeps its own by default, so routes and your Durable Objects and Workflows share the same local D1 databases, R2 buckets and KV namespaces. Leave the adapter's `persistState` option at its default to keep it that way.
 
 ### adapter-cloudflare 9
 
@@ -131,7 +138,7 @@ Don't set `main` in your wrangler config. adapter-cloudflare 9 sets the Worker e
 
 ### Upgrading from adapter 9 to 10
 
-`addWorkerExports()` needs no change apart from `rules` (see [Importing non-JS modules](#importing-non-js-modules-sql-txt-)). Replace your wrangler config with a `cloudflare.config.ts` (`npx cf migrate --bundler vite` generates one), declare your classes under `exports` instead of `migrations`, and remove the `platformProxy` option from `adapter()`: adapter 10 rejects it. Adapter 10 needs version 4 or later of this plugin.
+`addWorkerExports()` needs no change apart from `rules` (see [Importing non-JS modules](#importing-non-js-modules-sql-txt-)). Replace your wrangler config with a `cloudflare.config.ts` (`npx cf migrate --bundler vite` generates one), declare your classes under `exports` instead of `migrations`, and remove the `platformProxy` option from `adapter()`: adapter 10 rejects it. Bind your classes to the dev sidecar in development (see [Usage](#usage)). Adapter 10.0.1 and later need version 5 or later of this plugin; version 4 supports adapter 10.0.0 only.
 
 ### Calling Workflows
 
@@ -149,7 +156,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 };
 ```
 
-The sidecar runs the real `WorkflowEntrypoint` class; calls reach it via the `script_name` rewrite in the platform-proxy config. This requires `wrangler >= 4.98.0` ([cloudflare/workers-sdk#13863](https://github.com/cloudflare/workers-sdk/pull/13863)).
+The sidecar runs the real `WorkflowEntrypoint` class; calls reach it through the binding to the sidecar (your `cloudflare.config.ts` with adapter 10, the `script_name` rewrite in the platform-proxy config with adapter 9). This requires `wrangler >= 4.98.0` ([cloudflare/workers-sdk#13863](https://github.com/cloudflare/workers-sdk/pull/13863)).
 
 With adapter 9, if `create()` fails in dev with `Failed to wait for persisted workflow instance '…' deletion`, your `platformProxy.persist.path` is missing or relative. Set it to an absolute path, as shown in [adapter-cloudflare 9](#adapter-cloudflare-9).
 
@@ -420,7 +427,7 @@ This produces typed DO bindings like `DurableObjectNamespace<MyDurableObject>` i
 }
 ```
 
-Commit `worker-configuration.d.ts` and run `types:check` in CI to catch stale types. Add `.dev-worker-wrangler.jsonc`, `.platform-proxy-wrangler.jsonc` and (with adapter 10) `.cloudflare` to `.gitignore`.
+Commit `worker-configuration.d.ts` and run `types:check` in CI to catch stale types. Add `.dev-worker-wrangler.jsonc` and, with adapter 9, `.platform-proxy-wrangler.jsonc` (with adapter 10, `.cloudflare`) to `.gitignore`.
 
 Options: `--out <path>` changes the output file, `--vite-config <path>` points at a non-default vite config, and `--entry <path>` (with optional `--wrangler-config <path>`) skips loading the vite config altogether. From code, use `writeDevWorkerConfig({ entryPoint })` or the pure `deriveDevWorkerConfig(config, { entryPoint })`.
 

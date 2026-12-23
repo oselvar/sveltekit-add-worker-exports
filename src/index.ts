@@ -16,9 +16,10 @@
  * DO/Workflow worker. The platform proxy's DO and Workflow bindings point at
  * that sidecar with a `script_name`, and miniflare routes calls across the
  * dev registry (cloudflare/workers-sdk#7459, fixed in wrangler 4.98.0). The
- * plugin writes that proxy config; adapter 9 is pointed at it with its
- * `platformProxy.configPath` option, and adapter 10 (which has no such
- * option) is handed a proxy started from it (see `startAdapter10Proxy`).
+ * With adapter 9 the plugin writes that proxy config, and the adapter is
+ * pointed at it with its `platformProxy.configPath` option. Adapter 10 has
+ * no such option: the app's `cloudflare.config.ts` binds its classes to the
+ * sidecar itself in development (see `devWorkerName`).
  * Clients connect directly to the sidecar via WebSocket on a separate port.
  *
  * Usage in vite.config.ts:
@@ -39,12 +40,15 @@ import type { WorkerdStructuredLog } from 'miniflare';
 import { parse as parseToml } from 'smol-toml';
 import type { Plugin } from 'vite';
 import type { Unstable_Config } from 'wrangler';
+import { devWorkerName } from './config.js';
 import {
 	createModuleRulesPlugin,
 	toModuleRule,
 	type ModuleRule,
 	type WranglerRule
 } from './moduleRules.js';
+
+export { devWorkerName } from './config.js';
 
 export {
 	createModuleRulesPlugin,
@@ -98,11 +102,7 @@ function getWranglerRegistryPath(): string {
 			'registry'
 		);
 	}
-	return join(
-		process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'),
-		'.wrangler',
-		'registry'
-	);
+	return join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), '.wrangler', 'registry');
 }
 
 /**
@@ -180,7 +180,7 @@ export interface AddWorkerExportsOptions {
 	 * Objects and Workflows. `'auto'` (the default) starts it except in
 	 * Vitest's own Vite server, which never needs it. A `vite dev` that a
 	 * test spawns still gets its sidecar.
-	 * The config files are written either way, so adapter-cloudflare's
+	 * The config files are written either way, so adapter-cloudflare 9's
 	 * platform proxy still finds `.platform-proxy-wrangler.jsonc`.
 	 */
 	sidecar?: boolean | 'auto';
@@ -361,6 +361,7 @@ async function patchWorker(options: AddWorkerExportsOptions, root: string): Prom
 
 function buildPlugin(options: AddWorkerExportsOptions): Plugin {
 	let root = process.cwd();
+	let mode = 'production';
 	return {
 		name: 'add-worker-exports',
 		apply: 'build',
@@ -368,6 +369,7 @@ function buildPlugin(options: AddWorkerExportsOptions): Plugin {
 
 		configResolved(config) {
 			root = config.root;
+			mode = config.mode;
 		},
 
 		// SvelteKit runs the adapter from Vite's `buildApp` hook. `order: 'post'`
@@ -375,6 +377,17 @@ function buildPlugin(options: AddWorkerExportsOptions): Plugin {
 		buildApp: {
 			order: 'post',
 			async handler() {
+				if (usesCloudflareConfig(root)) {
+					const { sidecarBindings } = await readBaseConfig(options, { root, mode });
+					if (sidecarBindings.length) {
+						throw new Error(
+							`add-worker-exports: ${CLOUDFLARE_CONFIG_FILE} binds ${sidecarBindings.join(', ')} to the ` +
+								`dev sidecar in a build (mode "${mode}"). Bind them to devWorkerName(name) only in ` +
+								'development, and to your own Worker otherwise, so that the deployed Worker ' +
+								'runs its own Durable Objects and Workflows.'
+						);
+					}
+				}
 				await patchWorker(options, root);
 			}
 		}
@@ -397,6 +410,14 @@ export interface BaseConfig {
 	kind: 'cloudflare' | 'wrangler';
 	path: string;
 	config: any;
+	/**
+	 * Names of the Durable Object and Workflow bindings that
+	 * `cloudflare.config.ts` binds to the app's own Worker, and to its dev
+	 * sidecar (`devWorkerName`). Both are internal in `config`. Empty for a
+	 * wrangler config.
+	 */
+	ownBindings: string[];
+	sidecarBindings: string[];
 }
 
 /**
@@ -425,7 +446,10 @@ export async function readBaseConfig(
  * `convertToWranglerConfig` gives every Durable Object and Workflow binding
  * a `script_name`, including those for classes the Worker defines itself.
  * Those are made internal again (no `script_name`), as they would be in a
- * hand-written wrangler config: the sidecar defines the classes.
+ * hand-written wrangler config: the sidecar defines the classes. So are the
+ * bindings to the dev sidecar (`devWorkerName`), which is what the app binds
+ * its own classes to in development: the config derived from this one is the
+ * sidecar's own.
  */
 async function readCloudflareConfig(path: string, mode: string): Promise<BaseConfig> {
 	let cloudflareConfig: typeof import('@cloudflare/config');
@@ -453,8 +477,17 @@ async function readCloudflareConfig(path: string, mode: string): Promise<BaseCon
 		parsed = loaded.config;
 	}
 	const config: any = cloudflareConfig.convertToWranglerConfig(parsed as any);
-	const internal = <T extends { script_name?: string }>(binding: T): T => {
-		if (binding.script_name !== config.name) return binding;
+	const ownBindings: string[] = [];
+	const sidecarBindings: string[] = [];
+	const sidecarName = devWorkerName(config.name);
+	const internal = <T extends { script_name?: string; name?: string; binding?: string }>(
+		binding: T
+	): T => {
+		// Durable Object bindings are named by `name`, Workflow bindings by `binding`.
+		const bindingName = binding.binding ?? binding.name ?? '';
+		if (binding.script_name === config.name) ownBindings.push(bindingName);
+		else if (binding.script_name === sidecarName) sidecarBindings.push(bindingName);
+		else return binding;
 		const { script_name: _self, ...rest } = binding;
 		return rest as T;
 	};
@@ -464,7 +497,7 @@ async function readCloudflareConfig(path: string, mode: string): Promise<BaseCon
 	if (Array.isArray(config.workflows)) {
 		config.workflows = config.workflows.map(internal);
 	}
-	return { kind: 'cloudflare', path, config };
+	return { kind: 'cloudflare', path, config, ownBindings, sidecarBindings };
 }
 
 /**
@@ -486,7 +519,13 @@ async function readWranglerConfig(wranglerConfig?: string): Promise<BaseConfig> 
 		);
 	}
 	const contents = await readFile(path, 'utf-8');
-	return { kind: 'wrangler', path, config: parseWranglerConfig(path, contents) };
+	return {
+		kind: 'wrangler',
+		path,
+		config: parseWranglerConfig(path, contents),
+		ownBindings: [],
+		sidecarBindings: []
+	};
 }
 
 /**
@@ -504,7 +543,7 @@ export function deriveDevWorkerConfig(
 	options: Pick<AddWorkerExportsOptions, 'entryPoint' | 'devPort'>
 ): any {
 	const devConfig = structuredClone(baseConfig);
-	devConfig.name = devWorkerName(baseConfig);
+	devConfig.name = devWorkerName(baseConfig.name);
 	devConfig.main = options.entryPoint;
 	devConfig.dev = { ...devConfig.dev, port: options.devPort ?? DEFAULT_DEV_PORT };
 	delete devConfig.assets;
@@ -527,60 +566,16 @@ export async function writeDevWorkerConfig(
 	return path;
 }
 
-function devWorkerName(baseConfig: { name?: string }): string {
-	return `${baseConfig.name ?? 'sveltekit'}-dev-worker`;
-}
-
 /**
- * The global adapter-cloudflare 10 keeps its platform proxy in, so that
- * concurrent dev servers share one. Its `configureServer` starts a proxy
- * only when this is unset (`??=`), and disposes it when the last server
- * closes.
- */
-interface Adapter10PlatformSetup {
-	servers: number;
-	proxy: Promise<{ dispose(): Promise<void> }>;
-}
-const ADAPTER_10_PLATFORM_SETUP = '__sveltekit_cloudflare_platform_setup';
-
-/**
- * Starts adapter-cloudflare 10's platform proxy from `configPath` (the
- * plugin's `.platform-proxy-wrangler.jsonc`) before the adapter starts its
- * own.
+ * Where adapter 10's platform proxy persists local state (D1, R2, KV,
+ * Durable Object storage, Workflows) with its default `persistState`. The
+ * dev sidecar persists there too, so routes and the sidecar's Durable
+ * Objects and Workflows see the same data.
  *
- * The adapter builds the proxy's wrangler config from `cloudflare.config.ts`,
- * where a Durable Object or Workflow binding to a class the app defines
- * names the app's own worker. The proxy's worker is empty, so workerd fails
- * to start ("has no such named entrypoint"). The adapter has no option to
- * pass another config (adapter 9 had `platformProxy.configPath`), so the
- * plugin hands it a proxy through the global it shares proxies with.
- *
- * The proxy persists to `.cloudflare/state/v3`, as the adapter's does with
- * its default `persistState`.
- */
-/**
- * Where adapter 10's platform proxy and the dev sidecar persist local state
- * (D1, R2, KV, Durable Object storage, Workflows), so routes and the
- * sidecar's Durable Objects and Workflows see the same data.
- *
- * `getPlatformProxy` takes the `v3` directory itself as `persist.path`;
- * `unstable_startWorker` takes its parent as `dev.persist` and appends `v3`.
+ * `unstable_startWorker` takes this directory as `dev.persist` and appends
+ * `v3`, which is the directory the adapter gives `getPlatformProxy`.
  */
 const ADAPTER_10_PERSIST_ROOT = '.cloudflare/state';
-
-async function startAdapter10Proxy(configPath: string, root: string): Promise<void> {
-	const shared = globalThis as unknown as Record<string, Adapter10PlatformSetup | undefined>;
-	if (shared[ADAPTER_10_PLATFORM_SETUP]) return;
-	// Dynamic import — see readModuleRules for why.
-	const { getPlatformProxy } = await import('wrangler');
-	shared[ADAPTER_10_PLATFORM_SETUP] = {
-		servers: 0,
-		proxy: getPlatformProxy({
-			configPath,
-			persist: { path: resolve(root, ADAPTER_10_PERSIST_ROOT, 'v3') }
-		})
-	};
-}
 
 function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 	const devPort = options.devPort ?? DEFAULT_DEV_PORT;
@@ -595,15 +590,35 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 	let mode = 'development';
 
 	/**
-	 * Writes `.dev-worker-wrangler.jsonc` (the sidecar's config) and
-	 * `.platform-proxy-wrangler.jsonc` (for adapter-cloudflare's
-	 * `getPlatformProxy`). With adapter 10, also starts that proxy.
+	 * Writes `.dev-worker-wrangler.jsonc` (the sidecar's config) and, with
+	 * adapter 9, `.platform-proxy-wrangler.jsonc` (for the adapter's
+	 * `getPlatformProxy`).
+	 *
+	 * Adapter 10 starts its platform proxy from `cloudflare.config.ts`
+	 * itself, and has no option to give it another config. Its worker is
+	 * empty, so a binding to a class of the app's own Worker makes workerd
+	 * fail to start ("has no such named entrypoint"): the app must bind its
+	 * classes to the sidecar in development.
 	 */
 	async function writeConfigs(): Promise<void> {
 		const base = await readBaseConfig(options, { root, mode });
 		const baseConfig = base.config;
 		configKind = base.kind;
-		sidecarLogName = devWorkerName(baseConfig);
+		sidecarLogName = devWorkerName(baseConfig.name);
+
+		if (base.ownBindings.length) {
+			throw new Error(
+				`add-worker-exports: ${CLOUDFLARE_CONFIG_FILE} binds ${base.ownBindings.join(', ')} to the ` +
+					`app's own Worker ("${baseConfig.name}") in vite dev (mode "${mode}"). ` +
+					"adapter-cloudflare's platform proxy can't run Durable Objects or Workflows, so bind " +
+					'them to the dev sidecar in development:\n\n' +
+					"  import { devWorkerName } from '@oselvar/sveltekit-add-worker-exports/config';\n\n" +
+					'  export default defineConfig(({ mode }) => {\n' +
+					"    const worker = mode === 'development' ? devWorkerName(name) : name;\n" +
+					'    // bindings.durableObject({ worker, exportName }), bindings.workflow({ name, worker, exportName })\n' +
+					'  });\n'
+			);
+		}
 
 		// When CLOUDFLARE_ENV is set, wrangler suffixes the registered
 		// worker name with `-${env}` (see appendEnvName in wrangler), so
@@ -621,6 +636,8 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 		const devConfig = deriveDevWorkerConfig(baseConfig, options);
 		tempConfigPath = resolve(root, DEV_WORKER_CONFIG_FILE);
 		await writeFile(tempConfigPath, JSON.stringify(devConfig, null, '\t'));
+
+		if (configKind === 'cloudflare') return;
 
 		// Write a wrangler config for adapter-cloudflare's getPlatformProxy
 		// (used by vite dev for `env` bindings). It can't run internal DOs or
@@ -648,9 +665,8 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 			);
 		}
 		if (Array.isArray(activeScope.workflows)) {
-			activeScope.workflows = activeScope.workflows.map(
-				(w: { script_name?: string }) =>
-					w.script_name ? w : { ...w, script_name: registeredSidecarName }
+			activeScope.workflows = activeScope.workflows.map((w: { script_name?: string }) =>
+				w.script_name ? w : { ...w, script_name: registeredSidecarName }
 			);
 		}
 		// The classes live in the sidecar, not in the proxy's empty worker.
@@ -659,8 +675,6 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 
 		proxyConfigPath = resolve(root, '.platform-proxy-wrangler.jsonc');
 		await writeFile(proxyConfigPath, JSON.stringify(proxyConfig, null, '\t'));
-
-		if (configKind === 'cloudflare') await startAdapter10Proxy(proxyConfigPath, root);
 	}
 
 	/**
@@ -697,7 +711,7 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 
 	return [
 		// Writes the config files before other plugins' dev-server hooks run.
-		// adapter-cloudflare calls `getPlatformProxy` from its own
+		// adapter-cloudflare 9 calls `getPlatformProxy` from its own
 		// `configureServer`, which reads `.platform-proxy-wrangler.jsonc` and
 		// fails on a fresh checkout if we haven't written it yet. Vite awaits
 		// these hooks in order.
@@ -779,7 +793,7 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 					dev: {
 						registry: registryPath,
 						// With adapter 10, persist where the platform proxy does (see
-						// startAdapter10Proxy). Otherwise wrangler's default,
+						// ADAPTER_10_PERSIST_ROOT). Otherwise wrangler's default,
 						// `.wrangler/state`, which is where adapter 9's proxy persists
 						// by default.
 						persist:
@@ -789,10 +803,7 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 					} as Parameters<typeof unstable_startWorker>[0]['dev'],
 					build: {
 						nodejsCompatMode: (parsedConfig: Unstable_Config) =>
-							getNodejsCompatMode(
-								parsedConfig.compatibility_date,
-								parsedConfig.compatibility_flags
-							)
+							getNodejsCompatMode(parsedConfig.compatibility_date, parsedConfig.compatibility_flags)
 					}
 				});
 				await workerStarting;
@@ -805,15 +816,12 @@ function devPlugins(options: AddWorkerExportsOptions): Plugin[] {
 	];
 }
 
-
 /**
  * Default handler for sidecar worker logs. Writes each line to stdout (or
  * stderr for `error` level) tagged with the sidecar name so it's obvious
  * which process produced it.
  */
-function makeDefaultWorkerLogHandler(
-	sidecarName: string
-): (log: WorkerdStructuredLog) => void {
+function makeDefaultWorkerLogHandler(sidecarName: string): (log: WorkerdStructuredLog) => void {
 	const prefix = `[${sidecarName}]`;
 	return ({ level, message }) => {
 		const stream = level === 'error' ? process.stderr : process.stdout;
